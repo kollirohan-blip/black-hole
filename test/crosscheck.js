@@ -59,7 +59,9 @@ for (const c of cams) {
       const h = m.hits[0];
       s.diskN++;
       s.rErrs.push(Math.abs(h.r - x.r));
-      const gExact = exact.redshiftFactor(x.point, x.hitDir.map((q) => -q));
+      // The reference gives g for an observer at infinity; the camera hovers at distance c.dist and sees light
+      // blueshifted by 1 / sqrt(1 - 1/r_cam) on top of that.
+      const gExact = exact.redshiftFactor(x.point, x.hitDir.map((q) => -q)) / Math.sqrt(1 - 1 / c.dist);
       s.gErrs.push(Math.abs(h.g - gExact));
       s.gRel.push(Math.abs(h.g - gExact) / gExact);
     } else if (x.fate === 'escaped') {

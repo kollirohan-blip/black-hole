@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Black hole: real-time ray tracing</title>
+<link rel="icon" href="data:,">
 <style>
   :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #e8e6e3; }
@@ -22,14 +23,22 @@
   label.range { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 0 6px; min-height: 44px; }
   input[type=range] { width: 140px; accent-color: #ffb36b; height: 28px; }
   #explain { top: 50%; right: 14px; transform: translateY(-50%); width: min(300px, calc(100vw - 28px)); padding: 14px 16px; font-size: 13.5px; line-height: 1.5; color: #cfcac2; display: none; }
+  #explain { box-sizing: border-box; max-height: calc(100vh - 28px - var(--ctrl-h, 90px)); overflow-y: auto; }
   #explain.open { display: block; }
   #explain h2 { margin: 0 0 6px; font-size: 15px; color: #fff; }
   #explain p { margin: 0 0 8px; }
   #fallback { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 24px; font-size: 16px; }
   @media (max-width: 640px) {
     #title p { display: none; }
-    #explain { top: auto; bottom: 150px; transform: none; }
+    #explain { top: auto; bottom: var(--ctrl-h, 150px); transform: none; max-height: calc(100vh - 110px - var(--ctrl-h, 150px)); }
     input[type=range] { width: 110px; }
+  }
+  /* Landscape phones: keep the title to one line so it doesn't cover the hole, and fit the explanation above the controls. */
+  @media (max-height: 500px) {
+    #title { padding: 8px 12px; }
+    #title p { display: none; }
+    #title h1 { font-size: 15px; }
+    #explain { top: 14px; bottom: auto; transform: none; max-height: calc(100vh - 14px - var(--ctrl-h, 90px)); }
   }
 </style>
 </head>
@@ -152,7 +161,10 @@ void main() {
         float Om = sqrt(M / (rr * rr * rr));
         // We trace backwards from the camera, so the real photon travels along -vh. Lz/E = (x cross v_photon).y.
         float Lz = -cross(hit, vh).y;
-        float g = uDoppler > 0.5 ? sqrt(1.0 - 3.0 * M / rr) / (1.0 - Om * Lz) : 1.0;
+        // g = (emitter redshift) / (observer's own blueshift): the camera hovers at finite r, so infalling light
+        // gains a factor 1 / sqrt(1 - 1/r_cam) by the time it reaches it.
+        float obsZ = sqrt(max(1.0 - 1.0 / length(uCamPos), 1e-4));
+        float g = uDoppler > 0.5 ? sqrt(1.0 - 3.0 * M / rr) / (obsZ * (1.0 - Om * Lz)) : 1.0;
         float phi = atan(hit.z, hit.x);
         // Keplerian shear: the texture turns at each radius's own orbital speed. Two time-shifted copies are blended
         // so the streaks never wind up infinitely tight.
@@ -217,6 +229,9 @@ void main() {
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
 if (!gl) { document.getElementById('fallback').style.display = 'flex'; throw new Error('no webgl2'); }
+// If the GPU drops the context (phone backgrounded, driver reset), wait for it to come back and reload cleanly.
+canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+canvas.addEventListener('webglcontextrestored', () => location.reload());
 const floatOK = !!gl.getExtension('EXT_color_buffer_float');
 gl.getExtension('OES_texture_float_linear');
 
@@ -274,9 +289,13 @@ function resize() {
   const sw = Math.max(64, Math.round(W * renderScale)), sh = Math.max(64, Math.round(H * renderScale));
   if (targets && targets.scene.w === sw && targets.scene.h === sh) return;
   const bw = Math.max(16, sw >> 2), bh = Math.max(16, sh >> 2);
-  targets = { scene: makeTarget(sw, sh), b1: makeTarget(bw, bh), b2: makeTarget(bw, bh) };
+  if (targets) for (const t of Object.values(targets)) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
+  targets ={ scene: makeTarget(sw, sh), b1: makeTarget(bw, bh), b2: makeTarget(bw, bh) };
 }
 addEventListener('resize', resize);
+// Panels placed above the control bar need its height, which changes when the buttons wrap onto more rows.
+function measureControls() { document.documentElement.style.setProperty('--ctrl-h', (document.getElementById('controls').offsetHeight + 28) + 'px'); }
+addEventListener('resize', measureControls); measureControls();
 
 // ---------- camera and input ----------
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -292,14 +311,19 @@ canvas.addEventListener('pointermove', (e) => {
     cam.el = Math.max(-1.45, Math.min(1.45, cam.el + (cur.y - prev.y) * 0.005));
   } else if (pointers.size === 2) {
     const [a, b] = [...pointers.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y);
-    if (pinchStart > 0) setDist(pinchDist * pinchStart / d);
+    if (pinchStart > 0 && d > 0) setDist(pinchDist * pinchStart / d);
   }
 });
-const endPointer = (e) => { pointers.delete(e.pointerId); if (pointers.size < 2) pinchStart = 0; };
+const endPointer = (e) => {
+  pointers.delete(e.pointerId);
+  if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinchStart = Math.hypot(a.x - b.x, a.y - b.y); pinchDist = cam.targetDist; }
+  else if (pointers.size < 2) pinchStart = 0;
+};
 canvas.addEventListener('pointerup', endPointer); canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('lostpointercapture', endPointer);
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); setDist(cam.targetDist * Math.exp(e.deltaY * 0.001)); }, { passive: false });
-function setDist(d) { cam.targetDist = Math.max(1.7, Math.min(60, d)); distInput.value = cam.targetDist.toFixed(1); diving = false; }
-distInput.addEventListener('input', () => { cam.targetDist = +distInput.value; diving = false; });
+function setDist(d) { cam.targetDist = Math.max(1.7, Math.min(60, d)); distInput.value = cam.targetDist.toFixed(1); diving = false; updateDiveLabel(); }
+distInput.addEventListener('input', () => { cam.targetDist = +distInput.value; diving = false; updateDiveLabel(); });
 
 function toggle(btn, fn) { btn.addEventListener('click', () => { const on = btn.getAttribute('aria-pressed') !== 'true'; btn.setAttribute('aria-pressed', on); fn(on); }); }
 const state = { lensing: 1, doppler: 1 };
@@ -309,26 +333,34 @@ toggle(document.getElementById('spinBtn'), (on) => { cam.spin = on; });
 document.getElementById('spinBtn').setAttribute('aria-pressed', cam.spin);
 let diving = false;
 const diveBtn = document.getElementById('diveBtn');
+const DIVE_END = 1.75;
+// The button offers "Back out" while diving or once close in, and "Fall in" otherwise.
+function updateDiveLabel() { diveBtn.textContent = (diving || cam.targetDist < 3) ? 'Back out' : 'Fall in'; }
 diveBtn.addEventListener('click', () => {
-  if (cam.targetDist < 3) { setDist(26); diveBtn.textContent = 'Fall in'; return; }
-  diving = true; diveBtn.textContent = 'Back out';
+  if (diving || cam.targetDist < 3) { setDist(26); return; }
+  if (reduceMotion) { setDist(DIVE_END); return; }
+  diving = true; updateDiveLabel();
 });
 const whatBtn = document.getElementById('whatBtn'), explain = document.getElementById('explain');
 whatBtn.addEventListener('click', () => { const open = !explain.classList.contains('open'); explain.classList.toggle('open', open); whatBtn.setAttribute('aria-expanded', open); });
 
 addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'ArrowLeft') cam.az += 0.05; else if (e.key === 'ArrowRight') cam.az -= 0.05;
   else if (e.key === 'ArrowUp') cam.el = Math.min(1.45, cam.el + 0.05); else if (e.key === 'ArrowDown') cam.el = Math.max(-1.45, cam.el - 0.05);
   else if (e.key === '+' || e.key === '=') setDist(cam.targetDist * 0.9); else if (e.key === '-') setDist(cam.targetDist / 0.9);
 });
 
+function smooth01(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
 function cameraBasis() {
   const ce = Math.cos(cam.el);
   const pos = [cam.dist * ce * Math.sin(cam.az), cam.dist * Math.sin(cam.el), cam.dist * ce * Math.cos(cam.az)];
-  const len = Math.hypot(...pos); const f = pos.map((x) => -x / len);
-  let rgt = [f[1] * 0 - f[2] * 1, f[2] * 0 - f[0] * 0, f[0] * 1 - f[1] * 0]; // cross(f, up=(0,1,0))
-  rgt = [-f[2], 0, f[0]]; const rl = Math.hypot(...rgt) || 1; rgt = rgt.map((x) => x / rl);
+  const len = Math.hypot(...pos); let f = pos.map((x) => -x / len);
+  let rgt = [-f[2], 0, f[0]]; const rl = Math.hypot(...rgt) || 1; rgt = rgt.map((x) => x / rl); // cross(f, up=(0,1,0))
+  // Close in, the shadow grows to fill most of the sky (76 degrees around the hole at r = 1.75), so the camera turns
+  // gradually to look past the hole: its edge then cuts across the view, with the squeezed sky and disk beside it.
+  const L = 1.25 * smooth01((8 - cam.dist) / (8 - DIVE_END)), cL = Math.cos(L), sL = Math.sin(L);
+  const f0 = f; f = f0.map((x, i) => cL * x + sL * rgt[i]); rgt = rgt.map((x, i) => cL * x - sL * f0[i]);
   const up = [rgt[1] * f[2] - rgt[2] * f[1], rgt[2] * f[0] - rgt[0] * f[2], rgt[0] * f[1] - rgt[1] * f[0]];
   // columns: right, up, -forward (the camera looks down its -z)
   return { pos, rot: [rgt[0], rgt[1], rgt[2], up[0], up[1], up[2], -f[0], -f[1], -f[2]] };
@@ -346,15 +378,15 @@ function draw(now) {
   }
   if (!reduceMotion) simTime += dtReal;
   if (cam.spin && pointers.size === 0) cam.az += dtReal * 0.05;
-  if (diving) { cam.targetDist = Math.max(1.75, cam.targetDist * Math.exp(-dtReal * 0.35)); distInput.value = cam.targetDist.toFixed(1); if (cam.targetDist <= 1.75) diving = false; }
-  cam.dist += (cam.targetDist - cam.dist) * Math.min(1, dtReal * 4);
+  if (diving) { cam.targetDist = Math.max(DIVE_END, cam.targetDist * Math.exp(-dtReal * 0.35)); distInput.value = cam.targetDist.toFixed(1); if (cam.targetDist <= DIVE_END) { diving = false; updateDiveLabel(); } }
+  if (reduceMotion) cam.dist = cam.targetDist; else cam.dist += (cam.targetDist - cam.dist) * Math.min(1, dtReal * 4);
   const { pos, rot } = cameraBasis();
   const S = targets.scene;
 
   gl.bindFramebuffer(gl.FRAMEBUFFER, S.fb); gl.viewport(0, 0, S.w, S.h);
   gl.useProgram(scene.p); const u = scene.u;
   gl.uniform2f(u.uRes, S.w, S.h); gl.uniform3f(u.uCamPos, pos[0], pos[1], pos[2]);
-  gl.uniformMatrix3fv(u.uCamRot, false, rot); gl.uniform1f(u.uFov, cam.dist < 6 ? 1.1 : 0.62);
+  gl.uniformMatrix3fv(u.uCamRot, false, rot); gl.uniform1f(u.uFov, 0.62 + 0.48 * smooth01((10 - cam.dist) / 6));
   gl.uniform1f(u.uTime, simTime); gl.uniform1f(u.uLensing, state.lensing); gl.uniform1f(u.uDoppler, state.doppler);
   gl.uniform1f(u.uTpeak, 6200); gl.uniform1f(u.uTnorm, TNORM); gl.uniform1f(u.uExposure, 0.8);
   gl.uniform1i(u.uMaxSteps, renderScale < 0.5 ? 220 : 360); gl.uniform1f(u.uDirect, floatOK ? 0 : 1);

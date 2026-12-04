@@ -42,7 +42,8 @@ function trace(camPos, d, opts = {}) {
         const vh = mix(v0, v, t);
         const Om = Math.sqrt(M / (rr * rr * rr));
         const Lz = -cross(hit, vh)[1];
-        const g = Math.sqrt(1 - 3 * M / rr) / (1 - Om * Lz);
+        const obsZ = Math.sqrt(Math.max(1 - 1 / len(camPos), 1e-4)); // the hovering camera's own blueshift
+        const g = Math.sqrt(1 - 3 * M / rr) / (obsZ * (1 - Om * Lz));
         hits.push({ r: rr, point: hit, photonDir: sc(vh, -1 / len(vh)), g });
         if (opts.firstHitOnly) return { fate: 'disk', hits, steps: i + 1 };
       }
