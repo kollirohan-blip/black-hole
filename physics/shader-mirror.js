@@ -48,9 +48,15 @@ function trace(camPos, d, opts = {}) {
       }
     }
     if (len(p) < 1.0) return { fate: 'captured', hits, steps: i + 1 };
-    if (len(p) > ESC && dot(p, v) > 0) return { fate: 'escaped', dir: sc(v, 1 / len(v)), hits, steps: i + 1 };
+    if (len(p) > ESC && dot(p, v) > 0) return { fate: 'escaped', dir: sc(v, 1 / len(v)), pos: p, hits, steps: i + 1 };
   }
   return { fate: 'maxsteps', hits, steps: 700 };
 }
 
-module.exports = { trace, RIN, ROUT };
+// The coordinate direction the shader actually integrates for a camera ray (static-observer aberration applied).
+function startVelocity(camPos, d) {
+  const r = len(camPos), rh = sc(camPos, 1 / r), ca = dot(d, rh), t = add(d, sc(rh, -ca));
+  return add(sc(rh, ca), sc(t, 1 / Math.sqrt(Math.max(1 - 1 / r, 1e-4))));
+}
+
+module.exports = { trace, startVelocity, RIN, ROUT };
