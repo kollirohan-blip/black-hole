@@ -1,5 +1,9 @@
 # Black hole, ray-traced live
 
+**[Open it live](https://kollirohan-blip.github.io/black-hole/)**: it runs in the browser, with nothing to install.
+
+[![Screenshot](docs/screenshot.jpg)](https://kollirohan-blip.github.io/black-hole/)
+
 A real-time, physically based picture of a non-spinning (Schwarzschild) black hole in the browser. Every pixel traces
 a beam of light backwards through curved spacetime on the GPU (WebGL2), so the shadow, the photon ring, the disk bent
 over the top and under the bottom, the bright approaching side and the lensed stars all come out of the physics.
